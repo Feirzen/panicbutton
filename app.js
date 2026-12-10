@@ -171,7 +171,9 @@ VIEWS.home = () => {
         <button class="btn primary" id="resumeBtn">Pick it back up</button>
         <button class="btn" id="dropBtn">Discard it</button></div>` : ""}
     <p class="muted">${events.length ? `${events.length} logged so far.` : "Nothing logged yet."}</p>
+    <div id="syncChip" style="margin-top:6px" hidden></div>
   </div>`;
+  updateSyncChip();
   let pressed = false;
   $("#bigBtn").onclick = () => {
     if (pressed) return; pressed = true;
@@ -435,7 +437,9 @@ VIEWS.resolve = () => {
       <h1>Saved</h1>
       <p class="sub">${ev.outcome === "slip" ? "Logged. Go easy on yourself." : "That's a win. It's in the log."}</p>
       <div style="width:100%"><button class="btn" id="toLog">See the log</button><button class="btn primary" id="toHome">Done</button></div>
+      <div id="syncChip" style="margin-top:6px" hidden></div>
     </div>`;
+    updateSyncChip();
     $("#toLog").onclick = () => go("history");
     $("#toHome").onclick = () => go("home");
   };
@@ -581,7 +585,7 @@ VIEWS.settings = () => {
     <div class="row" style="margin-bottom:8px">
       <input type="text" data-cname="${i}" placeholder="Name" value="${esc(c.name)}">
       <input type="tel" data-cphone="${i}" placeholder="Number" value="${esc(c.phone)}">
-      <button class="btn bad" style="flex:0 0 52px;padding:10px" data-cdel="${i}">✕</button>
+      <button class="btn bad" style="flex:0 0 52px;padding:10px" data-cdel="${i}" aria-label="Remove this person">✕</button>
     </div>`).join("")}</div>
   <button class="btn" id="addPerson">+ Add person</button>
 
@@ -698,6 +702,32 @@ function mergeRemote(remote) {
   }
 }
 
+// The synced file can get damaged (half-saved, hand-edited). Say so in plain words, and never overwrite it.
+function parseRemote(text) {
+  try {
+    const d = JSON.parse(text);
+    if (!d || typeof d !== "object") throw 0;
+    return d;
+  } catch { throw new Error("The synced file looks damaged, so nothing was changed. Your log here is safe."); }
+}
+
+/* Calm "Not synced" note on the home screen, only when sync is set up and the last try failed. */
+let chipBusy = false;
+function updateSyncChip() {
+  const chip = $("#syncChip"); if (!chip) return;
+  if (!sync?.token || (!sync.error && !chipBusy)) { chip.hidden = true; chip.innerHTML = ""; return; }
+  chip.hidden = false;
+  if (chipBusy) { chip.innerHTML = `<span class="muted">Syncing...</span>`; return; }
+  chip.innerHTML = `<span class="muted">Not synced · </span><button class="linkbtn" id="chipRetry" style="padding:8px 4px">retry</button>`;
+  $("#chipRetry").onclick = async () => {
+    chipBusy = true; updateSyncChip();
+    try { await syncNow(); } catch {}
+    chipBusy = false;
+    updateSyncChip();
+    toast(sync?.error ? "Still not synced. " + sync.error : "Synced");
+  };
+}
+
 let syncTimer = null, syncing = null, syncAgain = false;
 function queueSync() { if (!sync?.token) return; clearTimeout(syncTimer); syncTimer = setTimeout(syncNow, 800); }
 async function syncNow() {
@@ -713,10 +743,10 @@ async function syncNow() {
         if (r.status === 200) { const j = await r.json(); sha = j.sha; remoteText = b64ToText(j.content); }
         else if (r.status === 401 || r.status === 403) throw new Error("auth");
         else if (r.status !== 404) throw new Error("GitHub said " + r.status);
-        if (remoteText) mergeRemote(JSON.parse(remoteText));
+        if (remoteText) mergeRemote(parseRemote(remoteText));
         save(K.events, events); save(K.deleted, deleted); save(K.settings, settings);
         const out = JSON.stringify(payload(), null, 1);
-        if (remoteText && JSON.stringify(JSON.parse(remoteText)) === JSON.stringify(JSON.parse(out))) break;
+        if (remoteText && JSON.stringify(parseRemote(remoteText)) === JSON.stringify(JSON.parse(out))) break;
         const put = await gh(path, { method: "PUT", body: JSON.stringify({ message: "sync", content: textToB64(out), ...(sha ? { sha } : {}) }) });
         if (put.ok) break;
         if (put.status === 401 || put.status === 403) throw new Error("auth");
@@ -733,6 +763,7 @@ async function syncNow() {
   await syncing; syncing = null;
   if (JSON.stringify(payload()) !== before && ["home", "history", "insights"].includes(view)) go(view);
   if (view === "settings") renderSyncCard();
+  if (!chipBusy) updateSyncChip();
   if (syncAgain) { syncAgain = false; syncNow(); }
 }
 
