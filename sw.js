@@ -1,6 +1,6 @@
 // Keeps the app working with no signal. Tries the network first so updates show up, but if the
 // network hasn't answered within 3 seconds (weak signal) it uses the saved copy so the app never hangs.
-const CACHE = "pb-v8";
+const CACHE = "pb-v9";
 const FILES = ["./", "index.html", "style.css", "app.js", "manifest.json", "icons/icon-192.png", "icons/apple-touch-icon.png"];
 const NETWORK_TIMEOUT = 3000;
 // Save each file on its own, so one missing file can't stop the whole install.
@@ -40,5 +40,6 @@ function handle(req) {
 }
 self.addEventListener("fetch", e => {
   if (e.request.method !== "GET" || new URL(e.request.url).origin !== location.origin) return;
+  if (new URL(e.request.url).pathname.startsWith("/_fh/")) return;   // Flag Hub calls always go to the network
   e.respondWith(handle(e.request));
 });
